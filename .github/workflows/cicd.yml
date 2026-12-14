@@ -1,97 +1,90 @@
-name: CI/CD — React + Node.js API Proxy
+name: My React CICD-file
 
 on:
   push:
     branches: ["main"]
-  pull_request:
-    branches: ["main"]
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   test-backend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.x'
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
-      - name: Установка пакетов и тесты
-        working-directory: ./backend
-        run: |
-          npm ci
-          npm test
+    - name: Скачиваем код
+      uses: actions/checkout@v4
 
-  build-and-pack:
+    - name: Установка NodeJS
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22.x'
+
+    - name: Установка пакетов и Тесты
+      working-directory: ./backend
+      run: |
+       npm ci
+       npm test
+
+  build_and_pack:
     needs: test-backend
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.x'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+    - name: Скачиваем код
+      uses: actions/checkout@v4
 
-      - name: Сборка React
-        working-directory: ./frontend
-        run: |
-          npm ci
-          npm run build
+    - name: Установка NodeJS
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22.x'
 
-      - name: Монтирование frontend в backend
-        run: |
-          mkdir -p ./backend/public
-          find ./backend/public -mindepth 1 -delete
-          cp -r ./frontend/dist/* ./backend/public/
+    - name: Сборка React
+      working-directory: ./frontend
+      run: |
+        npm ci
+        npm run build
 
-      - name: Упаковка артефакта
-        run: |
-          cd backend
-          zip -r ../weather-report-app.zip . \
-            -x "*/node_modules/*" "*.git*" "*.env*" "*.log" "coverage/*"
+    - name: Слияние (Монтируем frontend в директорию backend)
+      run: |
+        mkdir -p ./backend/public
+        rm -rf ./backend/public/*
+        cp -r ./frontend/dist/* ./backend/public/
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-build
-          path: weather-report-app.zip
-          retention-days: 7
+    - name: Упаковка Артефакта (плоская структура)
+      run: |
+        cd backend
+        zip -r ../weather-report-app.zip . -x "*/node_modules/*"
+
+
+    - name: Сохранение Артефакта
+      uses: actions/upload-artifact@v4
+      with:
+        name: app-build
+        path: weather-report-app.zip
+        retention-days: 7
 
   deploy:
-    needs: build-and-pack
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: build_and_pack
     runs-on: ubuntu-latest
-    concurrency:
-      group: production-deploy
-      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+    - name: Скачиваем код
+      uses: actions/checkout@v4
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: app-build
-          path: .
+    - name: Скачиваем Артефакт
+      uses: actions/download-artifact@v4
+      with: 
+        name: app-build
+        path: .
 
-      - name: SSH-агент
-        uses: webfactory/ssh-agent@v0.8.0
-        with:
-          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+    - name: Загружаем ключи SSH
+      uses: webfactory/ssh-agent@v0.9.0
+      with:
+        ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
 
-      - name: Установка Ansible
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ansible-core
+    - name: Установка Ансибл
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ansible
 
-      - name: Запуск Ansible
-        working-directory: ./ansible
-        env:
-          VAULT_PASSWORD: ${{ secrets.VAULT_PASSWORD }}
-        run: |
-          trap 'rm -f .vault_pass.txt' EXIT
-          echo "$VAULT_PASSWORD" > .vault_pass.txt
-          ansible-playbook -i inventory.ini deploy.yml \
-            --vault-password-file .vault_pass.txt -v
+    - name: Запуск Ансибл
+      working-directory: ./ansible
+      run: |
+        echo "${{ secrets.VAULT_PASSWORD }}" > .vault_pass.txt
+        ansible-playbook -i inventory.ini deploy.yml --vault-password-file .vault_pass.txt -vvv
+        rm .vault_pass.txt
